@@ -405,7 +405,7 @@ export const AdminSettings: React.FC<AdminSettingsProps> = ({ adminUser, adminRo
                 <p className="text-xs text-gray-300 mb-2">
                   {statusInfo?.emailProvider === 'microsoft_graph'
                     ? statusInfo?.isEmailConfigured
-                      ? 'Microsoft Graph is active for app notifications from admin@discountforkliftphoenix.com.'
+                      ? 'Microsoft Graph is active for app notifications from Discount Forklift Spiff Tracker <admin@discountforkliftphoenix.com>.'
                       : statusInfo?.emailConfigurationError ||
                         'Microsoft Graph setup is incomplete. Check the server environment variables.'
                     : statusInfo?.emailProvider === 'gmail'

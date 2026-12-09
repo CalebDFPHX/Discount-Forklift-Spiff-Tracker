@@ -117,8 +117,7 @@ export function sanitizeEmailProviderError(error: unknown): string {
     gmailAppPassword,
     outlookPassword,
     resendApiKey,
-    process.env.GRAPH_CLIENT_SECRET,
-    process.env.GRAPH_CERTIFICATE_PRIVATE_KEY,
+    process.env.MICROSOFT_CLIENT_SECRET,
   ]) {
     if (secret) message = message.split(secret).join('[redacted]');
   }

@@ -120,19 +120,11 @@ Production email delivery uses Microsoft Graph app-only authentication and sends
 3. In Vercel **Settings > Environment Variables**, set the following for the **Production** environment:
    ```env
    EMAIL_PROVIDER="microsoft_graph"
-   GRAPH_TENANT_ID="00000000-0000-0000-0000-000000000000"
-   GRAPH_CLIENT_ID="00000000-0000-0000-0000-000000000000"
-   GRAPH_AUTH_MODE="client_secret"
-   GRAPH_CLIENT_SECRET="your-Entra-application-client-secret"
+   MICROSOFT_TENANT_ID="00000000-0000-0000-0000-000000000000"
+   MICROSOFT_CLIENT_ID="00000000-0000-0000-0000-000000000000"
+   MICROSOFT_CLIENT_SECRET="your-Entra-application-client-secret"
    ```
-   `GRAPH_AUTH_MODE` must be either `client_secret` or `certificate`. For certificate mode, replace `GRAPH_AUTH_MODE` and `GRAPH_CLIENT_SECRET` with:
-   ```env
-   GRAPH_AUTH_MODE="certificate"
-   GRAPH_CERTIFICATE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...private key...\n-----END PRIVATE KEY-----"
-   GRAPH_CERTIFICATE_THUMBPRINT="40-character-SHA-1-hex-thumbprint"
-   ```
-   The certificate's public key must also be registered on the Entra application. The thumbprint can alternatively be supplied in Base64url format. Encrypted PEM keys are not supported.
-4. Keep all credentials in server-side Vercel environment variables (or the ignored local `.env` file); never use `VITE_` variables, commit credentials, or expose tokens to browser code. Do not configure both authentication modes together.
+4. Keep all credentials in server-side Vercel environment variables (or the ignored local `.env` file); never use `VITE_` variables, commit credentials, or expose tokens to browser code. This implementation requires the client secret; a certificate thumbprint alone is not supported.
 5. After IT has configured the Entra application and Vercel Production variables, redeploy the application and verify **Admin Settings > Infrastructure** reports **Microsoft Graph Active**. Use the existing administrator test-email workflow for a controlled delivery check.
 
 `EMAIL_PROVIDER="microsoft_graph"` explicitly requires valid Graph settings. Any Graph settings also select Graph and incomplete/invalid settings fail clearly rather than falling through to SMTP or Resend. If all Graph variables and `EMAIL_PROVIDER` are omitted, the previous selection remains: Gmail is selected when both `GMAIL_USER` and `GMAIL_APP_PASSWORD` are set; otherwise Outlook is selected when both `OUTLOOK_USER` and `OUTLOOK_PASSWORD` are set; otherwise Resend is selected when `RESEND_API_KEY` is configured. Delivery errors do not trigger automatic provider failover. Legacy SMTP/Resend sender addresses remain as previously configured; Graph always uses the specified mailbox and display name.
@@ -237,12 +229,9 @@ In your Vercel project's **Settings > Environment Variables**, add the following
 | `AUTH_TRUST_HOST` | `true` |
 | `INITIAL_ADMIN_EMAIL` | `caleb@discountforkliftphoenix.com` |
 | `EMAIL_PROVIDER` | Set to `microsoft_graph` to explicitly require Graph rather than legacy providers |
-| `GRAPH_TENANT_ID` | Microsoft Entra tenant GUID (server-only) |
-| `GRAPH_CLIENT_ID` | Entra app registration client GUID (server-only) |
-| `GRAPH_AUTH_MODE` | Required authentication mode: `client_secret` or `certificate` |
-| `GRAPH_CLIENT_SECRET` | Entra application client secret for `client_secret` mode (server-only) |
-| `GRAPH_CERTIFICATE_PRIVATE_KEY` | Unencrypted RSA PEM private key for `certificate` mode (server-only) |
-| `GRAPH_CERTIFICATE_THUMBPRINT` | Certificate SHA-1 thumbprint in 40-character hex or Base64url format |
+| `MICROSOFT_TENANT_ID` | Microsoft Entra tenant GUID (server-only) |
+| `MICROSOFT_CLIENT_ID` | Entra app registration client GUID (server-only) |
+| `MICROSOFT_CLIENT_SECRET` | Entra application client secret for app-only client-credentials auth (server-only) |
 | `GMAIL_USER` | Legacy Gmail address (optional; use with `GMAIL_APP_PASSWORD`) |
 | `GMAIL_APP_PASSWORD` | Legacy Google App Password |
 | `OUTLOOK_USER` | Legacy Outlook SMTP login and default sender address |
