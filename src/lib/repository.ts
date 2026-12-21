@@ -1,4 +1,4 @@
-import { MAX_SUBMISSION_LIFTS } from './photoAttachments';
+import { MAX_SUBMISSION_LIFTS } from './photoAttachments.js';
 import { db, schema, isNeonConfigured } from '../db/index.js';
 import { MISSING_BRANCH_REPAIR_SUBMISSION_ID } from './submissionBranchRepair.js';
 import { eq, desc, asc, and, gte, lte, lt, like, or, sql, isNull, isNotNull, inArray, count, sum } from 'drizzle-orm';
