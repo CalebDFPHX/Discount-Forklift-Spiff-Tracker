@@ -100,6 +100,27 @@ describe('weekly Spiff report', () => {
     assert.match(report.csv, /"No"/);
   });
 
+  it('lists every lift but counts the final payout once for a multi-lift submission', () => {
+    const multiLiftSubmission: WeeklySpiffReportSubmission = {
+      ...fixture,
+      lifts: [
+        { liftName: 'Lift A', serialSuffix: '0042' },
+        { liftName: 'Lift B', serialSuffix: '0099' },
+      ],
+    };
+    const csv = buildWeeklySpiffReportCsv([multiLiftSubmission]);
+    const report = buildWeeklySpiffReportContent(
+      new Date('2026-10-26T15:00:00.000Z'),
+      [multiLiftSubmission]
+    );
+
+    assert.match(csv, /"2","Lift 1: Lift A \(...0042\); Lift 2: Lift B \(...0099\)"/);
+    assert.match(report.html, /Lift Count/);
+    assert.match(report.html, /Lift 2: Lift B \(...0099\)/);
+    assert.equal((report.html.match(/\$50\.01/g) || []).length, 1);
+    assert.equal(report.submissionCount, 1);
+  });
+
   it('does not send or claim a report without active non-placeholder Accounting recipients', async () => {
     let claimed = false;
     let sent = false;

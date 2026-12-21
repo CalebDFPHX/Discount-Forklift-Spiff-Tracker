@@ -79,6 +79,20 @@ export const SUPPORTED_PLACEHOLDERS: PlaceholderDef[] = [
     applicableTemplates: ['new_submission', 'spiff_approved', 'spiff_approved_paid_receipt', 'spiff_denied'],
   },
   {
+    key: 'lift_count',
+    label: 'Number of Lifts',
+    description: 'Number of lifts included in this single submission',
+    sample: '2',
+    applicableTemplates: ['new_submission', 'spiff_approved', 'spiff_approved_paid_receipt', 'spiff_denied'],
+  },
+  {
+    key: 'lift_details',
+    label: 'Lift Names and Serial Suffixes',
+    description: 'Numbered lift names/models and their serial suffixes',
+    sample: 'Lift 1: Toyota (...4821)',
+    applicableTemplates: ['new_submission', 'spiff_approved', 'spiff_approved_paid_receipt', 'spiff_denied'],
+  },
+  {
     key: 'spiff_name',
     label: 'Spiff Program',
     description: 'Title of the spiff program claimed',
@@ -655,6 +669,16 @@ export function renderEmailTemplate(
   }
 
   const payoutRows: string[] = [];
+  if (!template.bodyHtml.includes('{{lift_count}}') && data.lift_count !== undefined) {
+    payoutRows.push(
+      `<tr><td style="padding: 6px 12px 6px 0; color: #64748b;">Number of Lifts</td><td style="padding: 6px 0; text-align: right; font-weight: 600;">${escapeHtml(String(data.lift_count))}</td></tr>`
+    );
+  }
+  if (!template.bodyHtml.includes('{{lift_details}}') && data.lift_details !== undefined) {
+    payoutRows.push(
+      `<tr><td style="padding: 6px 12px 6px 0; color: #64748b;">Lift Names / Serial Suffixes</td><td style="padding: 6px 0; text-align: right; font-weight: 600;">${escapeHtml(String(data.lift_details))}</td></tr>`
+    );
+  }
   if (!template.bodyHtml.includes('{{spiff_amount}}') && data.spiff_amount !== undefined) {
     payoutRows.push(
       `<tr><td style="padding: 6px 12px 6px 0; color: #64748b;">Spiff Amount</td><td style="padding: 6px 0; text-align: right; font-weight: 700;">${escapeHtml(String(data.spiff_amount))}</td></tr>`

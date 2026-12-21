@@ -1,15 +1,35 @@
-import React, { useState, useEffect } from 'react';
-import { Truck, CheckCircle, AlertTriangle, ShieldCheck, Info, Loader2, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Truck, CheckCircle, AlertTriangle, ShieldCheck, Info, Loader2, ArrowRight, Plus, X } from 'lucide-react';
 import { SalePhotoUpload } from './SalePhotoUpload';
 import { formatDollars, validateSerialSuffix } from '../lib/formatters';
 import { getPhoenixTodayString } from '../lib/timezone';
-import { getPhotoCountError } from '../lib/photoAttachments';
+import { getPhotoCountError, MAX_SUBMISSION_LIFTS } from '../lib/photoAttachments';
 import { Branch, SalesRep, Spiff, SpiffSubmission } from '../lib/repository';
 import { getRepsForBranch, retainRepForBranch } from '../lib/branchAssignments';
 
 interface RepSubmissionFormProps {
   onSubmissionSuccess: (submission: SpiffSubmission) => void;
   onAdminLoginClick: () => void;
+}
+
+interface LiftDraft {
+  id: string;
+  liftName: string;
+  serialSuffix: string;
+  attachmentIds: string[];
+  isUploading: boolean;
+}
+
+const createLiftDraft = (index: number): LiftDraft => ({
+  id: `lift_${index}_${Date.now()}`,
+  liftName: '',
+  serialSuffix: '',
+  attachmentIds: [],
+  isUploading: false,
+});
+
+export function removeLiftDraft<T extends { id: string }>(lifts: T[], liftId: string): T[] {
+  return lifts.filter((lift) => lift.id !== liftId);
 }
 
 export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
@@ -24,16 +44,21 @@ export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
   // Form Fields
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [selectedRepId, setSelectedRepId] = useState('');
-  const [liftName, setLiftName] = useState('');
-  const [serialSuffix, setSerialSuffix] = useState('');
+  const [lifts, setLifts] = useState<LiftDraft[]>([createLiftDraft(1)]);
   const [saleDate, setSaleDate] = useState(getPhoenixTodayString());
   const [selectedSpiffId, setSelectedSpiffId] = useState('');
   const [halfSpiffAmount, setHalfSpiffAmount] = useState(false);
   const [pandadocsSigned, setPandadocsSigned] = useState(false);
   const [pandadocsError, setPandadocsError] = useState(false);
   const [notes, setNotes] = useState('');
-  const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
-  const [isUploadingPhotos, setIsUploadingPhotos] = useState(false);
+  const updateLiftAttachments = useCallback((attachmentIds: string[], liftId?: string) => {
+    if (!liftId) return;
+    setLifts((current) => current.map((lift) => lift.id === liftId ? { ...lift, attachmentIds } : lift));
+  }, []);
+  const updateLiftUploading = useCallback((isUploading: boolean, liftId?: string) => {
+    if (!liftId) return;
+    setLifts((current) => current.map((lift) => lift.id === liftId ? { ...lift, isUploading } : lift));
+  }, []);
 
   // Submission States
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -67,10 +92,11 @@ export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
   const selectedRep = reps.find((r) => r.id === selectedRepId);
   const branchReps = getRepsForBranch(reps, branches, selectedBranchId);
 
-  // Serial input handler: force uppercase, max 4 chars
-  const handleSerialChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const isUploadingPhotos = lifts.some((lift) => lift.isUploading);
+
+  const handleSerialChange = (liftId: string, e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-    setSerialSuffix(val);
+    setLifts((current) => current.map((lift) => lift.id === liftId ? { ...lift, serialSuffix: val } : lift));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -98,13 +124,19 @@ export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
       );
       return;
     }
-    if (!liftName.trim()) {
-      setFormError('Please enter the sold forklift model / lift name.');
+    if (!lifts.length || lifts.length > MAX_SUBMISSION_LIFTS) {
+      setFormError(`A submission must include between 1 and ${MAX_SUBMISSION_LIFTS} lifts.`);
       return;
     }
-    const serialCheck = validateSerialSuffix(serialSuffix);
-    if (!serialCheck.isValid) {
-      setFormError(serialCheck.error || 'Serial suffix must be exactly 4 characters.');
+    const checkedLifts = lifts.map((lift, index) => ({
+      ...lift,
+      serialCheck: validateSerialSuffix(lift.serialSuffix),
+      photoError: getPhotoCountError(lift.attachmentIds.length),
+      label: `Lift ${index + 1}`,
+    }));
+    const invalidLift = checkedLifts.find((lift) => !lift.liftName.trim() || !lift.serialCheck.isValid || lift.photoError);
+    if (invalidLift) {
+      setFormError(`${invalidLift.label}: ${!invalidLift.liftName.trim() ? 'enter the lift name / model.' : !invalidLift.serialCheck.isValid ? invalidLift.serialCheck.error || 'serial suffix must be exactly 4 characters.' : invalidLift.photoError}`);
       return;
     }
     if (!saleDate) {
@@ -113,11 +145,6 @@ export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
     }
     if (!selectedSpiffId) {
       setFormError('Please select the eligible spiff program.');
-      return;
-    }
-    const photoCountError = getPhotoCountError(attachmentIds.length);
-    if (photoCountError) {
-      setFormError(photoCountError);
       return;
     }
     if (isUploadingPhotos) {
@@ -137,11 +164,13 @@ export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
           spiffId: selectedSpiffId,
           halfSpiffAmount,
           pandadocsSigned,
-          liftName: liftName.trim(),
-          serialSuffix: serialCheck.normalized,
+          lifts: checkedLifts.map((lift) => ({
+            liftName: lift.liftName.trim(),
+            serialSuffix: lift.serialCheck.normalized,
+            attachmentIds: lift.attachmentIds,
+          })),
           saleDate,
           notes: notes.trim() || undefined,
-          attachmentIds,
           idempotencyKey,
         }),
       });
@@ -324,58 +353,88 @@ export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
           )}
         </div>
 
-        {/* 2. Lift Name */}
-        <div>
-          <label htmlFor="liftName" className="block text-sm font-semibold text-white mb-1.5">
-            Lift Name <span className="text-rose-400">*</span>
-          </label>
-          <input
-            id="liftName"
-            type="text"
-            value={liftName}
-            onChange={(e) => setLiftName(e.target.value)}
-            className="w-full bg-[#1e1e1e] border border-[#444444] rounded-lg px-3.5 py-2.5 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#95EA00] focus:border-[#95EA00] shadow-inner"
-            required
-          />
-        </div>
-
-        {/* 3. Serial Suffix and Sale Date in 2 columns */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label htmlFor="serialSuffix" className="block text-sm font-semibold text-white">
-                Serial Number Suffix <span className="text-rose-400">*</span>
-              </label>
-              <span className="text-[11px] text-[#95EA00] font-mono">Last 4 chars</span>
+        {lifts.map((lift, index) => (
+          <section key={lift.id} className="space-y-4 border-t border-[#444444] pt-4">
+            <div className="flex items-center justify-between">
+              {selectedSpiff?.isMultiLift && <h2 className="text-sm font-bold text-white">Lift {index + 1}</h2>}
+              {index > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLifts((current) => removeLiftDraft(current, lift.id))}
+                  className="inline-flex items-center gap-1 text-xs text-rose-300 hover:text-rose-200"
+                  aria-label={`Remove Lift ${index + 1}`}
+                >
+                  <X className="h-3.5 w-3.5" /> Remove lift
+                </button>
+              )}
             </div>
-            <div className="relative">
+            <div>
+              <label htmlFor={`lift-name-${lift.id}`} className="block text-sm font-semibold text-white mb-1.5">
+                {selectedSpiff?.isMultiLift ? 'Lift Name / Model' : 'Lift Name'} <span className="text-rose-400">*</span>
+              </label>
               <input
-                id="serialSuffix"
+                id={`lift-name-${lift.id}`}
                 type="text"
-                placeholder="0042"
-                maxLength={4}
-                value={serialSuffix}
-                onChange={handleSerialChange}
-                className="w-full font-mono uppercase text-base tracking-widest bg-[#1e1e1e] border border-[#444444] rounded-lg px-3.5 py-2.5 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#95EA00] focus:border-[#95EA00] shadow-inner"
+                value={lift.liftName}
+                onChange={(e) => setLifts((current) => current.map((entry) => entry.id === lift.id ? { ...entry, liftName: e.target.value } : entry))}
+                className="w-full bg-[#1e1e1e] border border-[#444444] rounded-lg px-3.5 py-2.5 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#95EA00] focus:border-[#95EA00] shadow-inner"
                 required
               />
             </div>
-          </div>
-
-          <div>
-            <label htmlFor="saleDate" className="block text-sm font-semibold text-white mb-1.5">
-              Sale Date <span className="text-rose-400">*</span>
-            </label>
-            <input
-              id="saleDate"
-              type="date"
-              value={saleDate}
-              onChange={(e) => setSaleDate(e.target.value)}
-              className="w-full bg-[#1e1e1e] border border-[#444444] rounded-lg px-3.5 py-2.5 text-sm text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#95EA00] focus:border-[#95EA00] shadow-inner"
-              required
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor={`lift-serial-${lift.id}`} className="block text-sm font-semibold text-white">
+                    Serial Number Suffix <span className="text-rose-400">*</span>
+                  </label>
+                  <span className="text-[11px] text-[#95EA00] font-mono">Last 4 chars</span>
+                </div>
+                <input
+                  id={`lift-serial-${lift.id}`}
+                  type="text"
+                  placeholder="0042"
+                  maxLength={4}
+                  value={lift.serialSuffix}
+                  onChange={(e) => handleSerialChange(lift.id, e)}
+                  className="w-full font-mono uppercase text-base tracking-widest bg-[#1e1e1e] border border-[#444444] rounded-lg px-3.5 py-2.5 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-[#95EA00] focus:border-[#95EA00] shadow-inner"
+                  required
+                />
+              </div>
+              {index === 0 && (
+                <div>
+                  <label htmlFor="saleDate" className="block text-sm font-semibold text-white mb-1.5">
+                    Sale Date <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    id="saleDate"
+                    type="date"
+                    value={saleDate}
+                    onChange={(e) => setSaleDate(e.target.value)}
+                    className="w-full bg-[#1e1e1e] border border-[#444444] rounded-lg px-3.5 py-2.5 text-sm text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#95EA00] focus:border-[#95EA00] shadow-inner"
+                    required
+                  />
+                </div>
+              )}
+            </div>
+            <SalePhotoUpload
+              key={`photos-${lift.id}`}
+              liftId={lift.id}
+              repId={selectedRepId}
+              onAttachmentsChange={updateLiftAttachments}
+              onUploadStateChange={updateLiftUploading}
             />
-          </div>
-        </div>
+          </section>
+        ))}
+
+        {selectedSpiff?.isMultiLift && lifts.length < MAX_SUBMISSION_LIFTS && (
+          <button
+            type="button"
+            onClick={() => setLifts((current) => [...current, createLiftDraft(current.length + 1)])}
+            className="inline-flex items-center gap-2 rounded border border-[#666] px-3 py-2 text-sm font-semibold text-white hover:bg-[#383838]"
+          >
+            <Plus className="h-4 w-4" /> Add Another Lift
+          </button>
+        )}
 
         {/* 4. Eligible Spiff Program Selection */}
         <div>
@@ -385,7 +444,15 @@ export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
           <select
             id="spiffSelect"
             value={selectedSpiffId}
-            onChange={(e) => setSelectedSpiffId(e.target.value)}
+            onChange={(e) => {
+              const nextSpiff = spiffs.find((spiff) => spiff.id === e.target.value);
+              if (nextSpiff && !nextSpiff.isMultiLift && lifts.length > 1) {
+                const discard = window.confirm('Switching to a single-lift program will discard the additional lift entries and their photos. Continue?');
+                if (!discard) return;
+                setLifts((current) => current.slice(0, 1));
+              }
+              setSelectedSpiffId(e.target.value);
+            }}
             className="w-full bg-[#1e1e1e] border border-[#444444] rounded-lg px-3.5 py-2.5 text-sm text-gray-100 focus:outline-none focus:ring-2 focus:ring-[#95EA00] focus:border-[#95EA00] shadow-inner"
             required
           >
@@ -416,6 +483,12 @@ export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
                   {formatDollars(halfSpiffAmount ? Math.round(selectedSpiff.amountCents / 2) : selectedSpiff.amountCents)}
                 </span>
               </div>
+              <dl className="grid grid-cols-2 gap-2 text-xs text-gray-300">
+                <div><dt className="inline">Configured amount: </dt><dd className="inline font-semibold text-white">{formatDollars(selectedSpiff.amountCents)}</dd></div>
+                <div><dt className="inline">Lifts: </dt><dd className="inline font-semibold text-white">{lifts.length}</dd></div>
+                <div><dt className="inline">Half spiff: </dt><dd className="inline font-semibold text-white">{halfSpiffAmount ? 'Yes' : 'No'}</dd></div>
+                <div><dt className="inline">Payout for submission: </dt><dd className="inline font-bold text-[#95EA00]">{formatDollars(halfSpiffAmount ? Math.round(selectedSpiff.amountCents / 2) : selectedSpiff.amountCents)}</dd></div>
+              </dl>
               <p className="text-xs text-gray-300 leading-relaxed">
                 {selectedSpiff.description}
               </p>
@@ -430,13 +503,6 @@ export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
             </div>
           )}
         </div>
-
-        {/* 5. Sale Photo Attachment */}
-        <SalePhotoUpload
-          repId={selectedRepId}
-          onAttachmentsChange={setAttachmentIds}
-          onUploadStateChange={setIsUploadingPhotos}
-        />
 
         {/* 6. Notes */}
         <div>

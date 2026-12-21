@@ -748,6 +748,11 @@ describe('General Manager access', () => {
   });
 
   it('scopes ledger filters and details to assigned branch IDs on the server', async () => {
+    const multiLiftSubmission = memoryStore.submissions.find((submission) => submission.id === PENDING_ID)!;
+    multiLiftSubmission.lifts = [
+      { id: `${PENDING_ID}_L1`, liftName: 'First Forklift', serialSuffix: '1001', displayOrder: 1, attachments: [] },
+      { id: `${PENDING_ID}_L2`, liftName: 'Second Forklift', serialSuffix: '1002', displayOrder: 2, attachments: [] },
+    ];
     const session = await login();
     const headers = { cookie: session.cookie };
     const allResponse = await fetch(`${baseUrl}/api/admin/submissions`, { headers });
@@ -758,6 +763,9 @@ describe('General Manager access', () => {
       PENDING_ID,
       APPROVED_ID,
     ]);
+    const visibleMultiLift = allBody.submissions.find((submission: { id: string }) => submission.id === PENDING_ID);
+    assert.equal(visibleMultiLift.lifts.length, 2);
+    assert.equal(visibleMultiLift.snapshotAmountCents, 12500);
     assert.deepEqual(allBody.availableReps.map((rep: { id: string }) => rep.id), [
       `rep_${APPROVED_ID}`,
       `rep_${PENDING_ID}`,
@@ -771,6 +779,7 @@ describe('General Manager access', () => {
 
     const ownDetail = await fetch(`${baseUrl}/api/admin/submissions/${PENDING_ID}`, { headers });
     assert.equal(ownDetail.status, 200);
+    assert.equal((await ownDetail.json()).submission.lifts.length, 2);
     const outsideDetail = await fetch(`${baseUrl}/api/admin/submissions/${OUTSIDE_ID}`, { headers });
     assert.equal(outsideDetail.status, 404);
   });
@@ -995,6 +1004,13 @@ describe('General Manager access', () => {
   });
 
   it('allows an assigned GM to mark an approved submission paid once without duplicate notifications', async () => {
+    const approvedSubmission = memoryStore.submissions.find(
+      (submission) => submission.id === APPROVED_ID
+    )!;
+    approvedSubmission.lifts = [
+      { id: `${APPROVED_ID}_L1`, liftName: 'First Forklift', serialSuffix: '2001', displayOrder: 1, attachments: [] },
+      { id: `${APPROVED_ID}_L2`, liftName: 'Second Forklift', serialSuffix: '2002', displayOrder: 2, attachments: [] },
+    ];
     const session = await login();
     const approvedAtBeforePayment = memoryStore.submissions.find(
       (submission) => submission.id === APPROVED_ID
@@ -1021,6 +1037,9 @@ describe('General Manager access', () => {
     );
     const successBody = await responses[responses.findIndex((response) => response.status === 200)].json();
     assert.equal(successBody.submission.status, 'Paid');
+    assert.equal(successBody.submission.lifts.length, 2);
+    assert.equal(successBody.submission.snapshotAmountCents, 12500);
+    assert.equal(memoryStore.submissions.filter((submission) => submission.id === APPROVED_ID).length, 1);
     assert.equal(successBody.submission.paidBy, GM_EMAIL);
     assert.equal(successBody.submission.approvedAt, approvedAtBeforePayment);
     assert.equal(

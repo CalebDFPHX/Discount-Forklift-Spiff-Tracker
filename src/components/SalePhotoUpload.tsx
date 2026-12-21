@@ -17,15 +17,17 @@ interface PhotoUpload {
 }
 
 interface SalePhotoUploadProps {
-  onAttachmentsChange: (attachmentIds: string[]) => void;
-  onUploadStateChange: (isUploading: boolean) => void;
+  onAttachmentsChange: (attachmentIds: string[], liftId?: string) => void;
+  onUploadStateChange: (isUploading: boolean, liftId?: string) => void;
   repId?: string;
+  liftId?: string;
 }
 
 export const SalePhotoUpload: React.FC<SalePhotoUploadProps> = ({
   onAttachmentsChange,
   onUploadStateChange,
   repId,
+  liftId,
 }) => {
   const [photos, setPhotos] = useState<PhotoUpload[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -39,9 +41,9 @@ export const SalePhotoUpload: React.FC<SalePhotoUploadProps> = ({
   }, [photos]);
 
   useEffect(() => {
-    onAttachmentsChange(photos.flatMap((photo) => photo.attachmentId ? [photo.attachmentId] : []));
-    onUploadStateChange(photos.some((photo) => photo.isUploading));
-  }, [photos, onAttachmentsChange, onUploadStateChange]);
+    onAttachmentsChange(photos.flatMap((photo) => photo.attachmentId ? [photo.attachmentId] : []), liftId);
+    onUploadStateChange(photos.some((photo) => photo.isUploading), liftId);
+  }, [photos, onAttachmentsChange, onUploadStateChange, liftId]);
 
   useEffect(() => () => {
     photosRef.current.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));

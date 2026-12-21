@@ -98,6 +98,8 @@ const CSV_HEADERS = [
   'Rep',
   'Lift Name',
   'Serial Suffix',
+  'Lift Count',
+  'Lift Details',
   'Spiff Type',
   'Spiff Amount',
   'Half Spiff Amount',
@@ -131,13 +133,19 @@ function phoenixDate(value: string | null): string {
 }
 
 export function buildWeeklySpiffReportCsv(submissions: WeeklySpiffReportSubmission[]): string {
-  const rows = submissions.map((submission) => [
+  const rows = submissions.map((submission) => {
+    const lifts = submission.lifts?.length
+      ? submission.lifts
+      : [{ liftName: submission.liftName, serialSuffix: submission.serialSuffix }];
+    return [
     submission.id,
     formatPhoenixDateTime(submission.submittedAt),
     submission.branchName,
     submission.repName,
     submission.liftName,
     submission.serialSuffix,
+    lifts.length,
+    lifts.map((lift, index) => `Lift ${index + 1}: ${lift.liftName} (...${lift.serialSuffix})`).join('; '),
     submission.spiffName,
     formatDollars(submission.amountCents),
     submission.isHalfSpiffAmount ? 'Yes' : 'No',
@@ -151,7 +159,8 @@ export function buildWeeklySpiffReportCsv(submissions: WeeklySpiffReportSubmissi
     submission.rejectionReason,
     phoenixDate(submission.paidAt),
     submission.photoCount,
-  ]);
+    ];
+  });
 
   return [CSV_HEADERS, ...rows]
     .map((row) => row.map(csvCell).join(','))
@@ -184,11 +193,16 @@ function buildSummaryHtml(week: PhoenixWeek, submissions: WeeklySpiffReportSubmi
       .join(' &middot; ') || 'No submissions';
   const payoutRows = submissions
     .map(
-      (submission) =>
-        `<tr><td style="padding: 6px 12px 6px 0;">${escapeHtml(submission.id)}</td><td style="padding: 6px 12px 6px 0; text-align: right;">${escapeHtml(formatDollars(submission.amountCents))}</td><td style="padding: 6px 0; text-align: center;">${submission.isHalfSpiffAmount ? 'Yes' : 'No'}</td></tr>`
+      (submission) => {
+        const lifts = submission.lifts?.length
+          ? submission.lifts
+          : [{ liftName: submission.liftName, serialSuffix: submission.serialSuffix }];
+        const liftDetails = lifts.map((lift, index) => `Lift ${index + 1}: ${lift.liftName} (...${lift.serialSuffix})`).join('; ');
+        return `<tr><td style="padding: 6px 12px 6px 0;">${escapeHtml(submission.id)}</td><td style="padding: 6px 12px 6px 0; text-align: center;">${lifts.length}</td><td style="padding: 6px 12px 6px 0;">${escapeHtml(liftDetails)}</td><td style="padding: 6px 12px 6px 0; text-align: right;">${escapeHtml(formatDollars(submission.amountCents))}</td><td style="padding: 6px 0; text-align: center;">${submission.isHalfSpiffAmount ? 'Yes' : 'No'}</td></tr>`;
+      }
     )
     .join('');
-  const payoutTable = `<table style="margin: 16px 0; border-collapse: collapse; font-size: 13px;"><thead><tr><th style="padding: 6px 12px 6px 0; text-align: left;">Request ID</th><th style="padding: 6px 12px 6px 0; text-align: right;">Spiff Amount</th><th style="padding: 6px 0;">Half Spiff Amount</th></tr></thead><tbody>${payoutRows || '<tr><td colspan="3" style="padding: 6px 0;">No submissions</td></tr>'}</tbody></table>`;
+  const payoutTable = `<table style="margin: 16px 0; border-collapse: collapse; font-size: 13px;"><thead><tr><th style="padding: 6px 12px 6px 0; text-align: left;">Request ID</th><th style="padding: 6px 12px 6px 0;">Lift Count</th><th style="padding: 6px 12px 6px 0; text-align: left;">Lifts / Serial Suffixes</th><th style="padding: 6px 12px 6px 0; text-align: right;">Final Payout</th><th style="padding: 6px 0;">Half Spiff Amount</th></tr></thead><tbody>${payoutRows || '<tr><td colspan="5" style="padding: 6px 0;">No submissions</td></tr>'}</tbody></table>`;
 
   return `<p>Weekly Spiff submission report for ${escapeHtml(week.weekStart)} through ${escapeHtml(week.weekEnd)} (America/Phoenix).</p><p><strong>${submissions.length}</strong> total submission${submissions.length === 1 ? '' : 's'}: ${statusSummary}.</p>${payoutTable}<p>The attached CSV includes each request’s current status and available approval, denial, payment, and photo details.</p>`;
 }

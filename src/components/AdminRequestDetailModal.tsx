@@ -88,6 +88,9 @@ export const AdminRequestDetailModal: React.FC<AdminRequestDetailModalProps> = (
 
   if (!isOpen || !submission) return null;
   const attachments = getSubmissionPhotos(submission);
+  const submissionLifts = submission.lifts?.length
+    ? submission.lifts
+    : [{ id: `${submission.id}_legacy`, liftName: submission.liftName, serialSuffix: submission.serialSuffix, displayOrder: 1, attachments }];
   const canRepairThisSubmission =
     canRepairMissingBranch &&
     submission.id === MISSING_BRANCH_REPAIR_SUBMISSION_ID &&
@@ -572,15 +575,16 @@ export const AdminRequestDetailModal: React.FC<AdminRequestDetailModalProps> = (
               <div className="space-y-3 bg-[#242424] p-4 rounded-lg border border-[#444444]">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400">Forklift & Sale Data</h4>
                 <div className="text-xs space-y-2">
-                  <div className="flex justify-between">
-                    <span className="text-gray-400">Lift Model:</span>
-                    <span className="font-semibold text-white">{submission.liftName}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-400">Serial Suffix:</span>
-                    <span className="font-mono font-bold text-white bg-[#1e1e1e] px-1.5 py-0.5 rounded border border-[#444444]">
-                      {submission.serialSuffix}
-                    </span>
+                  <div className="text-gray-400">Lifts ({submissionLifts.length})</div>
+                  <div className="space-y-2">
+                    {submissionLifts.map((lift, index) => (
+                      <div key={lift.id} className="flex items-center justify-between gap-3">
+                        <span className="font-semibold text-white">Lift {index + 1}: {lift.liftName}</span>
+                        <span className="shrink-0 font-mono font-bold text-white bg-[#1e1e1e] px-1.5 py-0.5 rounded border border-[#444444]">
+                          ...{lift.serialSuffix}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-400">Sale Date:</span>
@@ -613,6 +617,15 @@ export const AdminRequestDetailModal: React.FC<AdminRequestDetailModalProps> = (
                 <div className="text-xs text-gray-300">
                   Half spiff amount: {submission.isHalfSpiffAmount ? 'Yes' : 'No'}
                 </div>
+                <div className="text-xs text-gray-300">Lift count: {submissionLifts.length}</div>
+                <div className="text-xs text-gray-300">
+                  Configured amount: {submission.snapshotProgramAmountCents != null
+                    ? formatDollars(submission.snapshotProgramAmountCents)
+                    : submission.isHalfSpiffAmount ? 'Not recorded for this historical request' : formatDollars(submission.snapshotAmountCents)}
+                </div>
+                <div className="text-xs font-semibold text-gray-100">
+                  Final payout for submission: {formatDollars(submission.snapshotAmountCents)}
+                </div>
                 <div className="text-xs text-gray-300">
                   Pandadocs signed: <PandadocsConfirmation value={submission.pandadocsSigned} />
                 </div>
@@ -639,22 +652,30 @@ export const AdminRequestDetailModal: React.FC<AdminRequestDetailModalProps> = (
               <div>
                 <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2">Attached Sale Photos</h4>
                 {attachments.length ? (
-                  <div className="space-y-2">
-                    {attachments.map((attachment, index) => (
-                      <div key={attachment.id} className="flex items-center justify-between gap-3">
-                        <span className="text-xs text-[#95EA00] font-medium truncate">
-                          Photo {index + 1}: {attachment.originalFilename}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onViewPhoto(submission, attachment)}
-                          className="inline-flex flex-shrink-0 items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-purple-200 bg-[#A559BD]/20 hover:bg-[#A559BD]/30 border border-[#A559BD]/50 rounded transition-colors"
-                        >
-                          <ImageIcon className="w-3.5 h-3.5" />
-                          <span>View Photo</span>
-                        </button>
-                      </div>
-                    ))}
+                  <div className="space-y-3">
+                    {submissionLifts.map((lift, liftIndex) => {
+                      const liftAttachments = lift.attachments.length
+                        ? lift.attachments
+                        : submissionLifts.length === 1 ? attachments : [];
+                      return (
+                        <div key={lift.id} className="space-y-1.5">
+                          <div className="text-[11px] font-semibold text-gray-300">Lift {liftIndex + 1}: {lift.liftName} (...{lift.serialSuffix})</div>
+                          {liftAttachments.map((attachment, index) => (
+                            <div key={attachment.id} className="flex items-center justify-between gap-3">
+                              <span className="text-xs text-[#95EA00] font-medium truncate">Photo {index + 1}: {attachment.originalFilename}</span>
+                              <button
+                                type="button"
+                                onClick={() => onViewPhoto(submission, attachment)}
+                                className="inline-flex flex-shrink-0 items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-purple-200 bg-[#A559BD]/20 hover:bg-[#A559BD]/30 border border-[#A559BD]/50 rounded transition-colors"
+                              >
+                                <ImageIcon className="w-3.5 h-3.5" />
+                                <span>View Photo</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <p className="text-xs text-gray-400">No photo</p>

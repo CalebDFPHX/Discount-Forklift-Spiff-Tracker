@@ -28,6 +28,7 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
   const [eligibilityRequirements, setEligibilityRequirements] = useState('');
   const [amountDollars, setAmountDollars] = useState('');
   const [displayOrder, setDisplayOrder] = useState('1');
+  const [isMultiLift, setIsMultiLift] = useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +40,7 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
     setEligibilityRequirements('');
     setAmountDollars('150.00');
     setDisplayOrder(String(spiffs.length + 1));
+    setIsMultiLift(false);
     setError(null);
     setIsModalOpen(true);
   };
@@ -50,6 +52,7 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
     setEligibilityRequirements(s.eligibilityRequirements);
     setAmountDollars((s.amountCents / 100).toFixed(2));
     setDisplayOrder(String(s.displayOrder));
+    setIsMultiLift(s.isMultiLift ?? false);
     setError(null);
     setIsModalOpen(true);
   };
@@ -77,6 +80,7 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
             description: description.trim(),
             eligibilityRequirements: eligibilityRequirements.trim(),
             amountCents: cents,
+            isMultiLift,
             displayOrder: parseInt(displayOrder) || 0,
           }),
         });
@@ -92,6 +96,7 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
             description: description.trim(),
             eligibilityRequirements: eligibilityRequirements.trim(),
             amountCents: cents,
+            isMultiLift,
             displayOrder: parseInt(displayOrder) || 0,
           }),
         });
@@ -196,6 +201,7 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
                 <th className="py-3 px-4">Order</th>
                 <th className="py-3 px-4">Program Name</th>
                 <th className="py-3 px-4">Cash Amount</th>
+                <th className="py-3 px-4">Lift Type</th>
                 <th className="py-3 px-4">Description & Requirements</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4 text-right">Actions</th>
@@ -209,6 +215,7 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
                   <td className="py-3 px-4 font-extrabold text-[#95EA00] text-sm">
                     {formatDollars(s.amountCents)}
                   </td>
+                  <td className="py-3 px-4">{s.isMultiLift ? 'Multi-lift' : 'Single-lift'}</td>
                   <td className="py-3 px-4 max-w-sm">
                     <p className="text-gray-200">{s.description}</p>
                     <p className="text-[11px] text-gray-400 italic mt-0.5">
@@ -310,7 +317,7 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
                   required
                 />
                 <p className="text-[11px] text-gray-400 mt-0.5">
-                  Stored as integer cents in database snapshot.
+                  Stored as integer cents in the request snapshot. Multi-lift programs pay this once per submission.
                 </p>
               </div>
 
@@ -353,6 +360,16 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
                   className="w-full bg-[#1e1e1e] border border-[#444444] rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-[#95EA00]"
                 />
               </div>
+
+              <label className="flex items-center gap-2 text-xs font-semibold text-gray-200">
+                <input
+                  type="checkbox"
+                  checked={isMultiLift}
+                  onChange={(e) => setIsMultiLift(e.target.checked)}
+                  className="h-4 w-4 accent-[#95EA00]"
+                />
+                Multi Lift Spiff
+              </label>
 
               <div className="flex justify-end space-x-2 pt-3 border-t border-[#383838]">
                 <button

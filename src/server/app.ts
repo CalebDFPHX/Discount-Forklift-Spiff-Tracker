@@ -645,6 +645,7 @@ app.post(
         pandadocsSigned,
         liftName,
         serialSuffix,
+        lifts,
         saleDate,
         notes,
         attachmentIds,
@@ -659,14 +660,16 @@ app.post(
       }
 
       const requestedAttachmentIds = attachmentIds ?? (attachmentId ? [attachmentId] : []);
-      if (!Array.isArray(requestedAttachmentIds)) {
-        return res.status(400).json({
-          error: 'Please attach a sale photo before submitting your spiff request.',
-        });
-      }
-      const photoCountError = getPhotoCountError(requestedAttachmentIds.length);
-      if (photoCountError) {
-        return res.status(400).json({ error: photoCountError });
+      if (lifts === undefined) {
+        if (!Array.isArray(requestedAttachmentIds)) {
+          return res.status(400).json({
+            error: 'Please attach a sale photo before submitting your spiff request.',
+          });
+        }
+        const photoCountError = getPhotoCountError(requestedAttachmentIds.length);
+        if (photoCountError) {
+          return res.status(400).json({ error: photoCountError });
+        }
       }
 
       const result = await Repository.createSubmission({
@@ -677,6 +680,7 @@ app.post(
         pandadocsSigned,
         liftName,
         serialSuffix,
+        lifts,
         saleDate,
         notes,
         attachmentIds: requestedAttachmentIds,
@@ -1215,7 +1219,10 @@ app.get('/api/admin/export/csv', requireAdmin, async (req, res) => {
       'Branch',
       'Forklift Model',
       'Serial Suffix',
+      'Lift Count',
+      'Lift Details',
       'Spiff Program',
+      'Configured Spiff Amount',
       'Spiff Amount',
       'Sale Date',
       'Submitted At (Phoenix)',
@@ -1228,26 +1235,40 @@ app.get('/api/admin/export/csv', requireAdmin, async (req, res) => {
       'Notes',
     ];
 
-    const rows = submissions.map((s) => [
-      s.id,
-      `"${s.snapshotRepName.replace(/"/g, '""')}"`,
-      `"${(s.snapshotBranchName || '').replace(/"/g, '""')}"`,
-      `"${s.liftName.replace(/"/g, '""')}"`,
-      `'${s.serialSuffix}`,
-      `"${s.snapshotSpiffName.replace(/"/g, '""')}"`,
-      (s.snapshotAmountCents / 100).toFixed(2),
-      formatPhoenixDate(s.saleDate),
-      formatPhoenixDateTime(s.submittedAt),
-      s.status,
-      formatPhoenixDateTime(s.approvedAt),
-      s.approvedBy || '',
-      formatPhoenixDateTime(s.paidAt),
-      s.paidBy || '',
-      s.attachment
-        ? `${CANONICAL_APP_URL}/api/admin/attachments/${s.attachment.id}/view`
-        : 'No photo',
-      `"${(s.notes || '').replace(/"/g, '""')}"`,
-    ]);
+    const rows = submissions.map((s) => {
+      const lifts = s.lifts?.length
+        ? s.lifts
+        : [{ liftName: s.liftName, serialSuffix: s.serialSuffix }];
+      const liftDetails = lifts
+        .map((lift, index) => `Lift ${index + 1}: ${lift.liftName} (...${lift.serialSuffix})`)
+        .join('; ');
+      const photoLinks = (s.attachments || (s.attachment ? [s.attachment] : []))
+        .map((attachment) => `${CANONICAL_APP_URL}/api/admin/attachments/${attachment.id}/view`)
+        .join('; ');
+      return [
+        s.id,
+        `"${s.snapshotRepName.replace(/"/g, '""')}"`,
+        `"${(s.snapshotBranchName || '').replace(/"/g, '""')}"`,
+        `"${s.liftName.replace(/"/g, '""')}"`,
+        `'${s.serialSuffix}`,
+        String(lifts.length),
+        `"${liftDetails.replace(/"/g, '""')}"`,
+        `"${s.snapshotSpiffName.replace(/"/g, '""')}"`,
+        s.snapshotProgramAmountCents != null
+          ? (s.snapshotProgramAmountCents / 100).toFixed(2)
+          : s.isHalfSpiffAmount ? '' : (s.snapshotAmountCents / 100).toFixed(2),
+        (s.snapshotAmountCents / 100).toFixed(2),
+        formatPhoenixDate(s.saleDate),
+        formatPhoenixDateTime(s.submittedAt),
+        s.status,
+        formatPhoenixDateTime(s.approvedAt),
+        s.approvedBy || '',
+        formatPhoenixDateTime(s.paidAt),
+        s.paidBy || '',
+        photoLinks || 'No photo',
+        `"${(s.notes || '').replace(/"/g, '""')}"`,
+      ];
+    });
 
     const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
 
@@ -1424,14 +1445,15 @@ app.get('/api/admin/spiffs', requireAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/admin/spiffs', requireAdmin, async (req, res) => {
+app.post('/api/admin/spiffs', requireAdmin, requireAdministrator, async (req, res) => {
   try {
-    const { name, description, eligibilityRequirements, amountCents, displayOrder } = req.body;
+    const { name, description, eligibilityRequirements, amountCents, isMultiLift, displayOrder } = req.body;
     const spiff = await Repository.createSpiff({
       name,
       description,
       eligibilityRequirements,
       amountCents,
+      isMultiLift,
       displayOrder,
     });
     res.json({ success: true, spiff });
@@ -1440,15 +1462,16 @@ app.post('/api/admin/spiffs', requireAdmin, async (req, res) => {
   }
 });
 
-app.patch('/api/admin/spiffs/:id', requireAdmin, async (req, res) => {
+app.patch('/api/admin/spiffs/:id', requireAdmin, requireAdministrator, async (req, res) => {
   try {
-    const { name, description, eligibilityRequirements, amountCents, isActive, displayOrder } =
+    const { name, description, eligibilityRequirements, amountCents, isMultiLift, isActive, displayOrder } =
       req.body;
     const spiff = await Repository.updateSpiff(req.params.id, {
       name,
       description,
       eligibilityRequirements,
       amountCents,
+      isMultiLift,
       isActive,
       displayOrder,
     });

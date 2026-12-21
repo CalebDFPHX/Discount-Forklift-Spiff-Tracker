@@ -1,0 +1,1 @@
+ALTER TABLE "spiff_submissions" ADD COLUMN "snapshot_program_amount_cents" integer;

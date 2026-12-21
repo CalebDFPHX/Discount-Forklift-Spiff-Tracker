@@ -19,10 +19,12 @@ const {
   canAddPhoto,
   getPhotoCountError,
   getSubmissionPhotos,
+  MAX_SUBMISSION_LIFTS,
   MAX_SUBMISSION_PHOTOS,
   removePhoto,
 } = await import('../src/lib/photoAttachments.js');
 const { default: app } = await import('../src/server/app.js');
+const { removeLiftDraft } = await import('../src/components/RepSubmissionForm.js');
 
 const testRepId = 'photo_test_rep';
 const testSpiffId = 'photo_test_spiff';
@@ -68,6 +70,7 @@ function resetFixtures() {
     description: 'Test-only spiff',
     eligibilityRequirements: 'Test-only requirements',
     amountCents: 10001,
+    isMultiLift: false,
     isActive: true,
     displayOrder: 999,
     createdAt: now,
@@ -117,6 +120,20 @@ async function uploadTestPhoto(baseUrl: string): Promise<string> {
   assert.ok(attachment);
   testStorageKeys.add(attachment.storageKey);
   return body.attachmentId;
+}
+
+async function createPendingTestPhoto(): Promise<string> {
+  attachmentSequence += 1;
+  const id = `multi_lift_photo_${Date.now()}_${attachmentSequence}`;
+  await Repository.createAttachment({
+    id,
+    originalFilename: `multi-lift-${attachmentSequence}.jpg`,
+    contentType: 'image/jpeg',
+    fileSizeBytes: jpegBytes.length,
+    storageKey: `isolated-test/${id}`,
+  });
+  testAttachmentIds.add(id);
+  return id;
 }
 
 function submissionInput(attachmentIds: string[]) {
@@ -169,6 +186,12 @@ afterEach(async () => {
 });
 
 describe('photo attachment limits and form state', () => {
+  it('removes only the selected additional lift draft', () => {
+    const lifts = [{ id: 'lift-1' }, { id: 'lift-2' }, { id: 'lift-3' }];
+    assert.deepEqual(removeLiftDraft(lifts, 'lift-2'), [lifts[0], lifts[2]]);
+    assert.equal(MAX_SUBMISSION_LIFTS, 10);
+  });
+
   it('filters active reps by the selected active branch and clears an ineligible rep on branch change', () => {
     const testRep = memoryStore.reps.find((rep) => rep.id === testRepId)!;
     const otherRep = {
@@ -227,6 +250,28 @@ describe('photo attachment limits and form state', () => {
     assert.match(markup, /Sale Photos \(1\)/);
     assert.match(markup, /\/api\/admin\/attachments\/legacy-photo-id\/view/);
     assert.match(markup, /legacy-sale\.jpg/);
+  });
+});
+
+describe('multi-lift spiff program configuration', () => {
+  it('defaults new programs to single-lift and allows administrators to toggle the setting', async () => {
+    const spiff = await Repository.createSpiff({
+      name: `Multi Lift Program Test ${Date.now()}`,
+      description: 'Isolated test program',
+      eligibilityRequirements: 'Test only',
+      amountCents: 5000,
+    });
+    try {
+      assert.equal(spiff.isMultiLift, false);
+      assert.equal((await Repository.updateSpiff(spiff.id, { isMultiLift: true })).isMultiLift, true);
+      assert.equal((await Repository.updateSpiff(spiff.id, { isMultiLift: false })).isMultiLift, false);
+      await assert.rejects(
+        Repository.updateSpiff(spiff.id, { isMultiLift: 'true' as unknown as boolean }),
+        /must be a boolean/i
+      );
+    } finally {
+      memoryStore.spiffs = memoryStore.spiffs.filter((entry) => entry.id !== spiff.id);
+    }
   });
 });
 
@@ -377,6 +422,119 @@ describe('photo submission and reviewer access', () => {
         true
       );
     });
+  });
+
+  it('pays once per submission for 1, 2, and 5 lifts and rejects invalid multi-lift requests', async () => {
+    const program = memoryStore.spiffs.find((spiff) => spiff.id === testSpiffId)!;
+    program.isMultiLift = true;
+
+    for (const halfSpiffAmount of [false, true]) {
+      for (const liftCount of [1, 2, 5]) {
+        const lifts = await Promise.all(Array.from({ length: liftCount }, async (_, index) => ({
+          liftName: `Test Lift ${index + 1}`,
+          serialSuffix: `T${liftCount}${index}A`,
+          attachmentIds: [await createPendingTestPhoto()],
+        })));
+        const payload = {
+          ...submissionInput([]),
+          lifts,
+          halfSpiffAmount,
+          amountCents: 1,
+          idempotencyKey: `multi-payout-${halfSpiffAmount}-${liftCount}-${Date.now()}`,
+        };
+        const result = await Repository.createSubmission(payload);
+        testSubmissionIds.add(result.submission.id);
+        assert.equal(result.submission.lifts?.length, liftCount);
+        assert.equal(result.submission.snapshotProgramAmountCents, 10001);
+        assert.equal(result.submission.snapshotAmountCents, halfSpiffAmount ? 5001 : 10001);
+        assert.equal(result.submission.isHalfSpiffAmount, halfSpiffAmount);
+        assert.ok(result.submission.lifts?.every((lift) => lift.attachments.length === 1));
+        assert.equal(new Set(result.submission.lifts?.map((lift) => lift.id)).size, liftCount);
+        const notification = memoryStore.emailJobs.find((job) => job.submissionId === result.submission.id);
+        assert.match(notification?.renderedBodyHtml || '', new RegExp(`Number of Lifts[\\s\\S]*${liftCount}`));
+        assert.match(notification?.renderedBodyHtml || '', new RegExp(`Lift ${liftCount}: Test Lift ${liftCount}`));
+        assert.equal(((notification?.renderedBodyHtml || '').match(/\$100\.01/g) || []).length, halfSpiffAmount ? 0 : 1);
+        assert.equal(((notification?.renderedBodyHtml || '').match(/\$50\.01/g) || []).length, halfSpiffAmount ? 1 : 0);
+      }
+    }
+
+    await withServer(async (baseUrl) => {
+      const attachmentIds = await Promise.all([
+        uploadTestPhoto(baseUrl),
+        uploadTestPhoto(baseUrl),
+      ]);
+      const response = await fetch(`${baseUrl}/api/submissions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...submissionInput([]),
+          lifts: [
+            { liftName: 'HTTP Lift One', serialSuffix: 'HTTP', attachmentIds: [attachmentIds[0]] },
+            { liftName: 'HTTP Lift Two', serialSuffix: 'HTTP', attachmentIds: [attachmentIds[1]] },
+          ],
+          idempotencyKey: `multi-http-${Date.now()}`,
+        }),
+      });
+      const body = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(body));
+      testSubmissionIds.add(body.submission.id);
+      assert.equal(body.submission.lifts.length, 2);
+      assert.equal(body.submission.snapshotAmountCents, 10001);
+      assert.ok(body.submission.attachments.every((attachment: { submissionId: string }) => (
+        attachment.submissionId === body.submission.id
+      )));
+      const corrected = await Repository.correctSubmission(
+        body.submission.id,
+        'multi-lift-admin@example.test',
+        { liftName: 'Corrected Lift One', serialSuffix: 'NEW1' },
+        'Correct Lift 1 details in isolated test'
+      );
+      assert.equal(corrected.lifts?.[0].liftName, 'Corrected Lift One');
+      assert.equal(corrected.lifts?.[0].serialSuffix, 'NEW1');
+    });
+
+    program.isMultiLift = false;
+    await assert.rejects(
+      Repository.createSubmission({
+        ...submissionInput([]),
+        lifts: [
+          { liftName: 'First', serialSuffix: 'AB12', attachmentIds: ['photo-a'] },
+          { liftName: 'Second', serialSuffix: 'CD34', attachmentIds: ['photo-b'] },
+        ],
+      }),
+      /allows only one lift/i
+    );
+
+    program.isMultiLift = true;
+    await assert.rejects(
+      Repository.createSubmission({ ...submissionInput([]), lifts: [] }),
+      /at least one valid lift/i
+    );
+    await assert.rejects(
+      Repository.createSubmission({
+        ...submissionInput([]),
+        lifts: Array.from({ length: MAX_SUBMISSION_LIFTS + 1 }, (_, index) => ({
+          liftName: `Lift ${index + 1}`,
+          serialSuffix: `A${String(index).padStart(3, '0')}`,
+          attachmentIds: ['unused'],
+        })),
+      }),
+      /cannot include more than 10 lifts/i
+    );
+    await assert.rejects(
+      Repository.createSubmission({
+        ...submissionInput([]),
+        lifts: [{ liftName: 'No Photo', serialSuffix: 'AB12', attachmentIds: [] }],
+      }),
+      /attach a sale photo/i
+    );
+    await assert.rejects(
+      Repository.createSubmission({
+        ...submissionInput([]),
+        lifts: [{ liftName: 'Bad Serial', serialSuffix: 'A', attachmentIds: ['unused'] }],
+      }),
+      /exactly 4 characters/i
+    );
   });
 
   it('accepts five photos, blocks a sixth server-side, links all five, and limits reviewer access', async () => {

@@ -212,6 +212,7 @@ describe('canonical notification action URLs', () => {
       description: '',
       eligibilityRequirements: '',
       amountCents: 10000,
+      isMultiLift: false,
       isActive: true,
       displayOrder: 999,
       createdAt: new Date().toISOString(),
@@ -465,6 +466,10 @@ describe('approved paid receipt notifications', () => {
     const halfSubmission = memoryStore.submissions.find((submission) => submission.id === submissionId)!;
     halfSubmission.snapshotAmountCents = 6251;
     halfSubmission.isHalfSpiffAmount = true;
+    halfSubmission.lifts = [
+      { id: `${submissionId}_L1`, liftName: 'First Forklift', serialSuffix: '1001', displayOrder: 1, attachments: [] },
+      { id: `${submissionId}_L2`, liftName: 'Second Forklift', serialSuffix: '1002', displayOrder: 2, attachments: [] },
+    ];
 
     await Repository.decideSubmission(
       submissionId,
@@ -481,6 +486,9 @@ describe('approved paid receipt notifications', () => {
     for (const job of halfJobs) {
       assert.match(job.renderedBodyHtml || '', /\$62\.51/);
       assert.match(job.renderedBodyHtml || '', /Half Spiff Amount[\s\S]*Yes/);
+      assert.match(job.renderedBodyHtml || '', /Number of Lifts[\s\S]*2/);
+      assert.match(job.renderedBodyHtml || '', /Lift 2: Second Forklift \(...1002\)/);
+      assert.equal(((job.renderedBodyHtml || '').match(/\$62\.51/g) || []).length, 1);
     }
 
     const fullSubmissionId = 'SPF-2026-FULL01';
@@ -523,6 +531,8 @@ describe('approved paid receipt notifications', () => {
       for (const job of denialJobs) {
         assert.match(job.renderedBodyHtml || '', /\$100\.01/);
         assert.match(job.renderedBodyHtml || '', /Half Spiff Amount[\s\S]*No/);
+        assert.match(job.renderedBodyHtml || '', /Number of Lifts[\s\S]*2/);
+        assert.equal(((job.renderedBodyHtml || '').match(/\$100\.01/g) || []).length, 1);
       }
     } finally {
       memoryStore.submissions = memoryStore.submissions.filter(

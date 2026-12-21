@@ -44,6 +44,7 @@ export const spiffs = pgTable('spiffs', {
   description: text('description').notNull(),
   eligibilityRequirements: text('eligibility_requirements').notNull(),
   amountCents: integer('amount_cents').notNull(), // stored as integer cents ($100.00 = 10000)
+  isMultiLift: boolean('is_multi_lift').default(false).notNull(),
   isActive: boolean('is_active').default(true).notNull(),
   displayOrder: integer('display_order').default(0).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -71,6 +72,7 @@ export const spiffSubmissions = pgTable(
     snapshotBranchName: varchar('snapshot_branch_name', { length: 128 }),
     snapshotSpiffName: varchar('snapshot_spiff_name', { length: 255 }).notNull(),
     snapshotEligibilityRequirements: text('snapshot_eligibility_requirements').notNull(),
+    snapshotProgramAmountCents: integer('snapshot_program_amount_cents'),
     snapshotAmountCents: integer('snapshot_amount_cents').notNull(),
     isHalfSpiffAmount: boolean('is_half_spiff_amount').default(false).notNull(),
     pandadocsSigned: boolean('pandadocs_signed').default(false).notNull(),
@@ -102,12 +104,32 @@ export const spiffSubmissions = pgTable(
   ]
 );
 
-// 5. Attachments (Photos)
+// 5. Submission lifts
+export const submissionLifts = pgTable(
+  'submission_lifts',
+  {
+    id: varchar('id', { length: 64 }).primaryKey(),
+    submissionId: varchar('submission_id', { length: 64 })
+      .notNull()
+      .references(() => spiffSubmissions.id, { onDelete: 'cascade' }),
+    liftName: varchar('lift_name', { length: 255 }).notNull(),
+    serialSuffix: varchar('serial_suffix', { length: 4 }).notNull(),
+    displayOrder: integer('display_order').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_submission_lifts_submission').on(table.submissionId),
+    uniqueIndex('idx_submission_lifts_order').on(table.submissionId, table.displayOrder),
+  ]
+);
+
+// 6. Attachments (Photos)
 export const attachments = pgTable(
   'attachments',
   {
     id: varchar('id', { length: 64 }).primaryKey(),
     submissionId: varchar('submission_id', { length: 64 }).references(() => spiffSubmissions.id),
+    liftId: varchar('lift_id', { length: 64 }).references(() => submissionLifts.id, { onDelete: 'set null' }),
     storageKey: text('storage_key').notNull(), // Private Vercel Blob URL / Key
     originalFilename: text('original_filename').notNull(),
     contentType: varchar('content_type', { length: 128 }).notNull(), // 'image/jpeg', 'image/png', 'image/webp'
@@ -279,6 +301,7 @@ export const submissionsRelations = relations(spiffSubmissions, ({ one, many }) 
     references: [spiffs.id],
   }),
   attachments: many(attachments),
+  lifts: many(submissionLifts),
   auditEvents: many(auditEvents),
   emailJobs: many(emailNotificationJobs),
 }));

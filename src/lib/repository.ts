@@ -1,3 +1,4 @@
+import { MAX_SUBMISSION_LIFTS } from './photoAttachments';
 import { db, schema, isNeonConfigured } from '../db/index.js';
 import { MISSING_BRANCH_REPAIR_SUBMISSION_ID } from './submissionBranchRepair.js';
 import { eq, desc, asc, and, gte, lte, lt, like, or, sql, isNull, isNotNull, inArray, count, sum } from 'drizzle-orm';
@@ -163,6 +164,7 @@ export interface Spiff {
   description: string;
   eligibilityRequirements: string;
   amountCents: number;
+  isMultiLift: boolean;
   isActive: boolean;
   displayOrder: number;
   createdAt: string;
@@ -172,12 +174,21 @@ export interface Spiff {
 export interface Attachment {
   id: string;
   submissionId?: string | null;
+  liftId?: string | null;
   storageKey: string;
   originalFilename: string;
   contentType: string;
   fileSizeBytes: number;
   uploadStatus: 'pending' | 'linked' | 'abandoned';
   uploadedAt: string;
+}
+
+export interface SubmissionLift {
+  id: string;
+  liftName: string;
+  serialSuffix: string;
+  displayOrder: number;
+  attachments: Attachment[];
 }
 
 export interface AuditEvent {
@@ -200,6 +211,7 @@ export interface SpiffSubmission {
   spiffId: string;
   liftName: string;
   serialSuffix: string;
+  lifts?: SubmissionLift[];
   saleDate: string;
   notes?: string | null;
   status: 'Pending' | 'Approved' | 'Rejected' | 'Paid'; // Rejected is displayed as 'Denied' in UI
@@ -208,6 +220,7 @@ export interface SpiffSubmission {
   snapshotBranchName?: string | null;
   snapshotSpiffName: string;
   snapshotEligibilityRequirements: string;
+  snapshotProgramAmountCents?: number | null;
   snapshotAmountCents: number;
   isHalfSpiffAmount: boolean;
   pandadocsSigned?: boolean;
@@ -234,6 +247,7 @@ export interface WeeklySpiffReportSubmission {
   repName: string;
   liftName: string;
   serialSuffix: string;
+  lifts?: Array<{ liftName: string; serialSuffix: string }>;
   spiffName: string;
   amountCents: number;
   isHalfSpiffAmount: boolean;
@@ -406,6 +420,7 @@ class InMemoryStore {
       description: 'Standard cash spiff for closed warehouse electric cushion forklift deals.',
       eligibilityRequirements: 'Requires completed delivery inspection and signed financing/lease agreement.',
       amountCents: 15000,
+      isMultiLift: false,
       isActive: true,
       displayOrder: 1,
       createdAt: new Date().toISOString(),
@@ -417,6 +432,7 @@ class InMemoryStore {
       description: 'Outdoor heavy-duty diesel / LP pneumatic tire forklift bonus.',
       eligibilityRequirements: 'Eligible on sold units >= 5,000 lbs capacity closed within the calendar month.',
       amountCents: 25000,
+      isMultiLift: false,
       isActive: true,
       displayOrder: 2,
       createdAt: new Date().toISOString(),
@@ -582,6 +598,16 @@ class InMemoryStore {
 }
 
 export const memoryStore = new InMemoryStore();
+
+function getSubmissionLiftTemplateData(submission: SpiffSubmission): { lift_count: string; lift_details: string } {
+  const lifts = submission.lifts?.length
+    ? submission.lifts
+    : [{ liftName: submission.liftName, serialSuffix: submission.serialSuffix }];
+  return {
+    lift_count: String(lifts.length),
+    lift_details: lifts.map((lift, index) => `Lift ${index + 1}: ${lift.liftName} (...${lift.serialSuffix})`).join('; '),
+  };
+}
 
 function generateId(prefix: string): string {
   const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -888,6 +914,7 @@ export const Repository = {
         .orderBy(asc(schema.spiffSubmissions.submittedAt));
 
       const photoCounts = new Map<string, number>();
+      const reportLifts = new Map<string, Array<{ liftName: string; serialSuffix: string }>>();
       if (rows.length > 0) {
         const attachmentRows = await db
           .select({ submissionId: schema.attachments.submissionId })
@@ -901,6 +928,16 @@ export const Repository = {
             );
           }
         }
+        const liftRows = await db
+          .select({ submissionId: schema.submissionLifts.submissionId, liftName: schema.submissionLifts.liftName, serialSuffix: schema.submissionLifts.serialSuffix })
+          .from(schema.submissionLifts)
+          .where(inArray(schema.submissionLifts.submissionId, rows.map((row) => row.id)))
+          .orderBy(asc(schema.submissionLifts.displayOrder));
+        for (const lift of liftRows) {
+          const submissionLifts = reportLifts.get(lift.submissionId) || [];
+          submissionLifts.push({ liftName: lift.liftName, serialSuffix: lift.serialSuffix });
+          reportLifts.set(lift.submissionId, submissionLifts);
+        }
       }
 
       return rows.map((row) => ({
@@ -909,6 +946,7 @@ export const Repository = {
         approvedAt: row.approvedAt?.toISOString() || null,
         rejectedAt: row.rejectedAt?.toISOString() || null,
         paidAt: row.paidAt?.toISOString() || null,
+        lifts: reportLifts.get(row.id) || [{ liftName: row.liftName, serialSuffix: row.serialSuffix }],
         photoCount: photoCounts.get(row.id) || 0,
       }));
     }
@@ -929,6 +967,9 @@ export const Repository = {
         repName: submission.snapshotRepName,
         liftName: submission.liftName,
         serialSuffix: submission.serialSuffix,
+        lifts: submission.lifts?.length
+          ? submission.lifts.map(({ liftName, serialSuffix }) => ({ liftName, serialSuffix }))
+          : [{ liftName: submission.liftName, serialSuffix: submission.serialSuffix }],
         spiffName: submission.snapshotSpiffName,
         amountCents: submission.snapshotAmountCents,
         isHalfSpiffAmount: submission.isHalfSpiffAmount,
@@ -1452,10 +1493,14 @@ export const Repository = {
     description: string;
     eligibilityRequirements: string;
     amountCents: number;
+    isMultiLift?: boolean;
     displayOrder?: number;
   }): Promise<Spiff> {
     if (!input.name.trim()) throw new Error('Spiff program name is required.');
     if (input.amountCents <= 0) throw new Error('Spiff cash amount must be greater than $0.');
+    if (input.isMultiLift !== undefined && typeof input.isMultiLift !== 'boolean') {
+      throw new Error('Multi Lift Spiff must be a boolean.');
+    }
     const now = new Date().toISOString();
     const newSpiff: Spiff = {
       id: `spf_prog_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -1463,6 +1508,7 @@ export const Repository = {
       description: input.description.trim(),
       eligibilityRequirements: input.eligibilityRequirements.trim(),
       amountCents: input.amountCents,
+      isMultiLift: input.isMultiLift ?? false,
       isActive: true,
       displayOrder: input.displayOrder || 0,
       createdAt: now,
@@ -1476,6 +1522,7 @@ export const Repository = {
         description: newSpiff.description,
         eligibilityRequirements: newSpiff.eligibilityRequirements,
         amountCents: newSpiff.amountCents,
+        isMultiLift: newSpiff.isMultiLift,
         isActive: newSpiff.isActive,
         displayOrder: newSpiff.displayOrder,
       });
@@ -1493,10 +1540,14 @@ export const Repository = {
       description: string;
       eligibilityRequirements: string;
       amountCents: number;
+      isMultiLift: boolean;
       isActive: boolean;
       displayOrder: number;
     }>
   ): Promise<Spiff> {
+    if (updates.isMultiLift !== undefined && typeof updates.isMultiLift !== 'boolean') {
+      throw new Error('Multi Lift Spiff must be a boolean.');
+    }
     const now = new Date().toISOString();
     if (this.isLiveDatabaseConnected() && db) {
       await db
@@ -1508,6 +1559,7 @@ export const Repository = {
             ? { eligibilityRequirements: updates.eligibilityRequirements.trim() }
             : {}),
           ...(updates.amountCents !== undefined ? { amountCents: updates.amountCents } : {}),
+          ...(updates.isMultiLift !== undefined ? { isMultiLift: updates.isMultiLift } : {}),
           ...(updates.isActive !== undefined ? { isActive: updates.isActive } : {}),
           ...(updates.displayOrder !== undefined ? { displayOrder: updates.displayOrder } : {}),
           updatedAt: new Date(),
@@ -1611,6 +1663,7 @@ export const Repository = {
     spiffId: string;
     liftName: string;
     serialSuffix: string;
+    lifts?: Array<{ liftName: string; serialSuffix: string; attachmentIds?: string[] }>;
     saleDate: string;
     notes?: string;
     attachmentIds?: string[];
@@ -1640,14 +1693,7 @@ export const Repository = {
     if (input.halfSpiffAmount !== undefined && typeof input.halfSpiffAmount !== 'boolean') {
       throw new Error('Half spiff amount must be a boolean.');
     }
-    if (!input.liftName || !input.liftName.trim()) throw new Error('Lift name / model is required.');
     if (!input.saleDate) throw new Error('Sale date is required.');
-
-    const serialValidation = validateSerialSuffix(input.serialSuffix);
-    if (!serialValidation.isValid) {
-      throw new Error(serialValidation.error || 'Invalid serial suffix.');
-    }
-    const cleanSerial = serialValidation.normalized;
 
     // 2. Fetch active rep & spiff and verify active status
     const allReps = await this.getAllReps();
@@ -1673,6 +1719,43 @@ export const Repository = {
     const spiff = allSpiffs.find((s) => s.id === input.spiffId);
     if (!spiff) throw new Error('Selected spiff program does not exist.');
     if (!spiff.isActive) throw new Error('Selected spiff program is not currently active.');
+
+    const requestedLifts = input.lifts === undefined
+      ? [{
+          liftName: input.liftName,
+          serialSuffix: input.serialSuffix,
+          attachmentIds: input.attachmentIds ?? (input.attachmentId ? [input.attachmentId] : []),
+        }]
+      : input.lifts;
+    if (!Array.isArray(requestedLifts) || requestedLifts.length < 1) {
+      throw new Error('A submission must include at least one valid lift.');
+    }
+    if (requestedLifts.length > MAX_SUBMISSION_LIFTS) {
+      throw new Error(`A submission cannot include more than ${MAX_SUBMISSION_LIFTS} lifts.`);
+    }
+    if (!spiff.isMultiLift && requestedLifts.length > 1) {
+      throw new Error('The selected spiff program allows only one lift per submission.');
+    }
+
+    const normalizedLifts = requestedLifts.map((lift) => {
+      if (!lift || typeof lift.liftName !== 'string' || !lift.liftName.trim()) {
+        throw new Error('Lift name / model is required for every lift.');
+      }
+      const serialValidation = validateSerialSuffix(lift.serialSuffix);
+      if (!serialValidation.isValid) {
+        throw new Error(serialValidation.error || 'Invalid serial suffix.');
+      }
+      if (!Array.isArray(lift.attachmentIds)) {
+        throw new Error('Please attach sale photos to every lift.');
+      }
+      const photoCountError = getPhotoCountError(lift.attachmentIds.length);
+      if (photoCountError) throw new Error(photoCountError);
+      return {
+        liftName: lift.liftName.trim(),
+        serialSuffix: serialValidation.normalized,
+        attachmentIds: lift.attachmentIds,
+      };
+    });
 
     const contacts = await this.getActiveContacts();
     const repBranch = (rep.branch || '').toLowerCase().trim();
@@ -1712,29 +1795,26 @@ export const Repository = {
     let isPotentialDuplicate = false;
     let duplicateReason: string | null = null;
 
-    const previousMatching = memoryStore.submissions.find(
-      (s) =>
-        s.serialSuffix.toUpperCase() === cleanSerial &&
-        (s.liftName.trim().toLowerCase() === input.liftName.trim().toLowerCase() ||
-          s.spiffId === spiff.id)
+    const previousMatching = memoryStore.submissions.find((submission) =>
+      normalizedLifts.some((lift) => {
+        const previousLifts = submission.lifts?.length
+          ? submission.lifts
+          : [{ liftName: submission.liftName, serialSuffix: submission.serialSuffix }];
+        return previousLifts.some((previousLift) =>
+          previousLift.serialSuffix.toUpperCase() === lift.serialSuffix &&
+          (previousLift.liftName.trim().toLowerCase() === lift.liftName.toLowerCase() || submission.spiffId === spiff.id)
+        );
+      })
     );
 
     if (previousMatching) {
       isPotentialDuplicate = true;
-      duplicateReason = `Flagged for admin review: Same serial suffix (${cleanSerial}) was previously submitted on ${previousMatching.saleDate} for ${previousMatching.liftName} (${previousMatching.id}).`;
+      duplicateReason = `Flagged for admin review: A lift serial suffix matches a previous submission on ${previousMatching.saleDate} (${previousMatching.id}).`;
     }
 
     const submissionId = generateId('SPF');
     const now = new Date().toISOString();
-
-    const attachmentIds = input.attachmentIds ?? (input.attachmentId ? [input.attachmentId] : []);
-    if (!Array.isArray(attachmentIds)) {
-      throw new Error('Please attach a sale photo before submitting your spiff request.');
-    }
-    const photoCountError = getPhotoCountError(attachmentIds.length);
-    if (photoCountError) {
-      throw new Error(photoCountError);
-    }
+    const attachmentIds = normalizedLifts.flatMap((lift) => lift.attachmentIds);
     if (attachmentIds.some((id) => typeof id !== 'string' || !id.trim()) || new Set(attachmentIds).size !== attachmentIds.length) {
       throw new Error('Sale photo attachments are invalid or duplicated.');
     }
@@ -1749,14 +1829,23 @@ export const Repository = {
       throw new Error('One or more sale photos have already been linked to another spiff request.');
     }
 
+    const newLifts: SubmissionLift[] = normalizedLifts.map((lift, index) => ({
+      id: `${submissionId}_L${index + 1}`,
+      liftName: lift.liftName,
+      serialSuffix: lift.serialSuffix,
+      displayOrder: index + 1,
+      attachments: validAttachments.filter((attachment) => lift.attachmentIds.includes(attachment.id)),
+    }));
+
     const newSubmission: SpiffSubmission = {
       id: submissionId,
       idempotencyKey: input.idempotencyKey || null,
       repId: rep.id,
       branchId: branch.id,
       spiffId: spiff.id,
-      liftName: input.liftName.trim(),
-      serialSuffix: cleanSerial,
+      liftName: normalizedLifts[0].liftName,
+      serialSuffix: normalizedLifts[0].serialSuffix,
+      lifts: newLifts,
       saleDate: input.saleDate,
       notes: input.notes ? input.notes.trim() : null,
       status: 'Pending',
@@ -1765,6 +1854,7 @@ export const Repository = {
       snapshotBranchName: branch.name,
       snapshotSpiffName: spiff.name,
       snapshotEligibilityRequirements: spiff.eligibilityRequirements,
+      snapshotProgramAmountCents: spiff.amountCents,
       snapshotAmountCents: serverAmountCents,
       isHalfSpiffAmount,
       pandadocsSigned: input.pandadocsSigned,
@@ -1790,7 +1880,9 @@ export const Repository = {
       request_id: submissionId,
       rep_name: rep.name,
       lift_name: newSubmission.liftName,
-      serial_suffix: cleanSerial,
+      serial_suffix: newSubmission.serialSuffix,
+      lift_count: String(newLifts.length),
+      lift_details: newLifts.map((lift, index) => `Lift ${index + 1}: ${lift.liftName} (serial ...${lift.serialSuffix})`).join('<br>'),
       spiff_name: spiff.name,
       spiff_amount: formatDollars(serverAmountCents),
       half_spiff_amount: isHalfSpiffAmount ? 'Yes' : 'No',
@@ -1813,7 +1905,12 @@ export const Repository = {
       requestId: submissionId,
       repName: rep.name,
       liftName: newSubmission.liftName,
-      serialSuffix: cleanSerial,
+      serialSuffix: newSubmission.serialSuffix,
+      lifts: newLifts.map((lift) => ({
+        liftName: lift.liftName,
+        serialSuffix: lift.serialSuffix,
+        attachmentIds: lift.attachments.map((attachment) => attachment.id),
+      })),
       spiffName: spiff.name,
       amountFormatted: formatDollars(serverAmountCents),
       saleDate: formatPhoenixDate(newSubmission.saleDate),
@@ -1873,6 +1970,7 @@ export const Repository = {
           snapshotBranchName: newSubmission.snapshotBranchName,
           snapshotSpiffName: newSubmission.snapshotSpiffName,
           snapshotEligibilityRequirements: newSubmission.snapshotEligibilityRequirements,
+          snapshotProgramAmountCents: newSubmission.snapshotProgramAmountCents,
           snapshotAmountCents: newSubmission.snapshotAmountCents,
           isHalfSpiffAmount: newSubmission.isHalfSpiffAmount,
           pandadocsSigned: newSubmission.pandadocsSigned,
@@ -1880,24 +1978,34 @@ export const Repository = {
           duplicateReason: newSubmission.duplicateReason,
         });
 
-        // Link all photos atomically and verify each is still available.
-        const linkedAttachments = await tx
-          .update(schema.attachments)
-          .set({
-            submissionId: newSubmission.id,
-            uploadStatus: 'linked',
-          })
-          .where(
-            and(
-              inArray(schema.attachments.id, attachmentIds),
-              eq(schema.attachments.uploadStatus, 'pending'),
-              isNull(schema.attachments.submissionId)
-            )
-          )
-          .returning();
+        await tx.insert(schema.submissionLifts).values(newLifts.map((lift) => ({
+          id: lift.id,
+          submissionId: newSubmission.id,
+          liftName: lift.liftName,
+          serialSuffix: lift.serialSuffix,
+          displayOrder: lift.displayOrder,
+        })));
 
-        if (linkedAttachments.length !== attachmentIds.length) {
-          throw new Error('One or more sale photos are no longer available. Please select the photos again.');
+        for (const lift of newLifts) {
+          const liftAttachmentIds = lift.attachments.map((attachment) => attachment.id);
+          const linkedAttachments = await tx
+            .update(schema.attachments)
+            .set({
+              submissionId: newSubmission.id,
+              liftId: lift.id,
+              uploadStatus: 'linked',
+            })
+            .where(
+              and(
+                inArray(schema.attachments.id, liftAttachmentIds),
+                eq(schema.attachments.uploadStatus, 'pending'),
+                isNull(schema.attachments.submissionId)
+              )
+            )
+            .returning();
+          if (linkedAttachments.length !== liftAttachmentIds.length) {
+            throw new Error('One or more sale photos are no longer available. Please select the photos again.');
+          }
         }
 
         // Insert notification job in the same transaction
@@ -1922,6 +2030,7 @@ export const Repository = {
 
     for (const attachment of validAttachments) {
       attachment.submissionId = submissionId;
+      attachment.liftId = newLifts.find((lift) => lift.attachments.some((item) => item.id === attachment.id))?.id || null;
       attachment.uploadStatus = 'linked';
     }
 
@@ -2067,6 +2176,7 @@ export const Repository = {
 
       const subIds = rows.map((r) => r.id);
       const attMap = new Map<string, Attachment[]>();
+      const liftsBySubmission = new Map<string, SubmissionLift[]>();
       if (subIds.length > 0) {
         const attRows = await db
           .select()
@@ -2083,19 +2193,42 @@ export const Repository = {
             attMap.set(att.submissionId, attachments);
           }
         }
+        const liftRows = await db
+          .select()
+          .from(schema.submissionLifts)
+          .where(inArray(schema.submissionLifts.submissionId, subIds))
+          .orderBy(asc(schema.submissionLifts.displayOrder));
+        for (const lift of liftRows) {
+          const submissionLifts = liftsBySubmission.get(lift.submissionId) || [];
+          submissionLifts.push({
+            id: lift.id,
+            liftName: lift.liftName,
+            serialSuffix: lift.serialSuffix,
+            displayOrder: lift.displayOrder,
+            attachments: (attMap.get(lift.submissionId) || []).filter((attachment) => attachment.liftId === lift.id),
+          });
+          liftsBySubmission.set(lift.submissionId, submissionLifts);
+        }
       }
 
-      let list: SpiffSubmission[] = rows.map((r) => ({
-        ...r,
-        status: r.status as any,
-        submittedAt: r.submittedAt.toISOString(),
-        approvedAt: r.approvedAt ? r.approvedAt.toISOString() : null,
-        rejectedAt: r.rejectedAt ? r.rejectedAt.toISOString() : null,
-        paidAt: r.paidAt ? r.paidAt.toISOString() : null,
-        attachments: attMap.get(r.id) || [],
-        attachment: attMap.get(r.id)?.[0] || null,
-        auditEvents: [],
-      }));
+      let list: SpiffSubmission[] = rows.map((r) => {
+        const attachments = attMap.get(r.id) || [];
+        const lifts = liftsBySubmission.get(r.id)?.length
+          ? liftsBySubmission.get(r.id)!
+          : [{ id: `${r.id}_legacy`, liftName: r.liftName, serialSuffix: r.serialSuffix, displayOrder: 1, attachments }];
+        return {
+          ...r,
+          status: r.status as any,
+          submittedAt: r.submittedAt.toISOString(),
+          approvedAt: r.approvedAt ? r.approvedAt.toISOString() : null,
+          rejectedAt: r.rejectedAt ? r.rejectedAt.toISOString() : null,
+          paidAt: r.paidAt ? r.paidAt.toISOString() : null,
+          lifts,
+          attachments,
+          attachment: attachments[0] || null,
+          auditEvents: [],
+        };
+      });
 
       if (params?.search) {
         const q = params.search.trim().toLowerCase();
@@ -2403,8 +2536,30 @@ export const Repository = {
       attachmentsBySubmission.set(attachment.submissionId, attachments);
     }
 
+    const liftRows = submissionIds.length
+      ? await db.select().from(schema.submissionLifts)
+        .where(inArray(schema.submissionLifts.submissionId, submissionIds))
+        .orderBy(asc(schema.submissionLifts.displayOrder))
+      : [];
+    const liftsBySubmission = new Map<string, SubmissionLift[]>();
+    for (const lift of liftRows) {
+      const submissionLifts = liftsBySubmission.get(lift.submissionId) || [];
+      submissionLifts.push({
+        id: lift.id,
+        liftName: lift.liftName,
+        serialSuffix: lift.serialSuffix,
+        displayOrder: lift.displayOrder,
+        attachments: (attachmentsBySubmission.get(lift.submissionId) || [])
+          .filter((attachment) => attachment.liftId === lift.id),
+      });
+      liftsBySubmission.set(lift.submissionId, submissionLifts);
+    }
+
     const submissions: SpiffSubmission[] = rows.map((row) => {
       const attachments = attachmentsBySubmission.get(row.id) || [];
+      const lifts = liftsBySubmission.get(row.id)?.length
+        ? liftsBySubmission.get(row.id)!
+        : [{ id: `${row.id}_legacy`, liftName: row.liftName, serialSuffix: row.serialSuffix, displayOrder: 1, attachments }];
       return {
         ...row,
         status: row.status as any,
@@ -2412,6 +2567,7 @@ export const Repository = {
         approvedAt: row.approvedAt ? row.approvedAt.toISOString() : null,
         rejectedAt: row.rejectedAt ? row.rejectedAt.toISOString() : null,
         paidAt: row.paidAt ? row.paidAt.toISOString() : null,
+        lifts,
         attachments,
         attachment: attachments[0] || null,
         auditEvents: [],
@@ -2475,6 +2631,21 @@ export const Repository = {
         uploadedAt: att.uploadedAt.toISOString(),
       }));
 
+      const liftRows = await db
+        .select()
+        .from(schema.submissionLifts)
+        .where(eq(schema.submissionLifts.submissionId, id))
+        .orderBy(asc(schema.submissionLifts.displayOrder));
+      const lifts: SubmissionLift[] = liftRows.length
+        ? liftRows.map((lift) => ({
+            id: lift.id,
+            liftName: lift.liftName,
+            serialSuffix: lift.serialSuffix,
+            displayOrder: lift.displayOrder,
+            attachments: attachments.filter((attachment) => attachment.liftId === lift.id),
+          }))
+        : [{ id: `${id}_legacy`, liftName: r.liftName, serialSuffix: r.serialSuffix, displayOrder: 1, attachments }];
+
       const audits = await db
         .select()
         .from(schema.auditEvents)
@@ -2488,6 +2659,7 @@ export const Repository = {
         approvedAt: r.approvedAt ? r.approvedAt.toISOString() : null,
         rejectedAt: r.rejectedAt ? r.rejectedAt.toISOString() : null,
         paidAt: r.paidAt ? r.paidAt.toISOString() : null,
+        lifts,
         attachments,
         attachment: attachments[0] || null,
         auditEvents: audits.map((a) => ({
@@ -2503,6 +2675,13 @@ export const Repository = {
     if (!sub) return null;
     return {
       ...sub,
+      lifts: sub.lifts?.length ? sub.lifts : [{
+        id: `${sub.id}_legacy`,
+        liftName: sub.liftName,
+        serialSuffix: sub.serialSuffix,
+        displayOrder: 1,
+        attachments: sub.attachments || [],
+      }],
       auditEvents: memoryStore.auditEvents.filter((a) => a.submissionId === id),
     };
   },
@@ -2614,6 +2793,7 @@ export const Repository = {
         rep_name: submission.snapshotRepName,
         lift_name: submission.liftName,
         serial_suffix: submission.serialSuffix,
+        ...getSubmissionLiftTemplateData(submission),
         spiff_name: submission.snapshotSpiffName,
         spiff_amount: formatDollars(submission.snapshotAmountCents),
         half_spiff_amount: submission.isHalfSpiffAmount ? 'Yes' : 'No',
@@ -2992,6 +3172,7 @@ export const Repository = {
         rep_name: sub.snapshotRepName,
         lift_name: sub.liftName,
         serial_suffix: sub.serialSuffix,
+        ...getSubmissionLiftTemplateData(sub),
         spiff_name: sub.snapshotSpiffName,
         spiff_amount: formatDollars(sub.snapshotAmountCents),
         half_spiff_amount: sub.isHalfSpiffAmount ? 'Yes' : 'No',
@@ -3329,6 +3510,9 @@ export const Repository = {
         timestamp: now,
       });
       sub.liftName = updates.liftName;
+      if (sub.lifts?.[0] && sub.lifts[0].id !== `${id}_legacy`) {
+        sub.lifts[0].liftName = updates.liftName;
+      }
     }
 
     if (updates.serialSuffix && updates.serialSuffix !== sub.serialSuffix) {
@@ -3346,6 +3530,9 @@ export const Repository = {
         timestamp: now,
       });
       sub.serialSuffix = v.normalized;
+      if (sub.lifts?.[0] && sub.lifts[0].id !== `${id}_legacy`) {
+        sub.lifts[0].serialSuffix = v.normalized;
+      }
     }
 
     if (updates.saleDate && updates.saleDate !== sub.saleDate) {
@@ -3383,16 +3570,25 @@ export const Repository = {
     }
 
     if (this.isLiveDatabaseConnected() && db) {
-      await db
-        .update(schema.spiffSubmissions)
-        .set({
-          liftName: sub.liftName,
-          serialSuffix: sub.serialSuffix,
-          saleDate: sub.saleDate,
-          snapshotAmountCents: sub.snapshotAmountCents,
-          notes: sub.notes,
-        })
-        .where(eq(schema.spiffSubmissions.id, id));
+      await db.transaction(async (tx) => {
+        await tx
+          .update(schema.spiffSubmissions)
+          .set({
+            liftName: sub.liftName,
+            serialSuffix: sub.serialSuffix,
+            saleDate: sub.saleDate,
+            snapshotAmountCents: sub.snapshotAmountCents,
+            notes: sub.notes,
+          })
+          .where(eq(schema.spiffSubmissions.id, id));
+        const firstLift = sub.lifts?.[0];
+        if (firstLift && firstLift.id !== `${id}_legacy`) {
+          await tx
+            .update(schema.submissionLifts)
+            .set({ liftName: firstLift.liftName, serialSuffix: firstLift.serialSuffix })
+            .where(eq(schema.submissionLifts.id, firstLift.id));
+        }
+      });
     }
 
     return sub;
@@ -4118,6 +4314,7 @@ export const Repository = {
             rep_name: sub.snapshotRepName,
             lift_name: sub.liftName,
             serial_suffix: sub.serialSuffix,
+            ...getSubmissionLiftTemplateData(sub),
             spiff_name: sub.snapshotSpiffName,
             spiff_amount: formatDollars(sub.snapshotAmountCents),
             half_spiff_amount: sub.isHalfSpiffAmount ? 'Yes' : 'No',
@@ -4151,6 +4348,7 @@ export const Repository = {
             rep_name: sub.snapshotRepName,
             lift_name: sub.liftName,
             serial_suffix: sub.serialSuffix,
+            ...getSubmissionLiftTemplateData(sub),
             spiff_name: sub.snapshotSpiffName,
             spiff_amount: formatDollars(sub.snapshotAmountCents),
             half_spiff_amount: sub.isHalfSpiffAmount ? 'Yes' : 'No',
@@ -4911,6 +5109,7 @@ export const Repository = {
           description: s.description,
           eligibilityRequirements: s.eligibilityRequirements,
           amountCents: s.amountCents,
+          isMultiLift: false,
           isActive: true,
           displayOrder: memoryStore.spiffs.length + 1,
           createdAt: new Date().toISOString(),

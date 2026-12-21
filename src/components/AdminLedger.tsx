@@ -168,6 +168,7 @@ export const LedgerSubmissionRow: React.FC<LedgerSubmissionRowProps> = ({
 }) => {
   const isGeneralManager = adminRole === 'General Manager';
   const photos = getSubmissionPhotos(sub);
+  const liftCount = sub.lifts?.length || 1;
 
   return (
     <tr
@@ -208,6 +209,7 @@ export const LedgerSubmissionRow: React.FC<LedgerSubmissionRowProps> = ({
 
       <LedgerCell label="Forklift / Serial" className="lg:w-[12%]">
         <div className="text-gray-200">{sub.liftName}</div>
+        <div className="mt-1 text-[10px] text-gray-400">{liftCount} {liftCount === 1 ? 'lift' : 'lifts'}</div>
         <div className="mt-1">
           <span className="font-mono text-xs font-bold bg-[#1e1e1e] text-gray-100 px-1.5 py-0.5 rounded border border-[#444444]">
             {sub.serialSuffix}
@@ -217,7 +219,12 @@ export const LedgerSubmissionRow: React.FC<LedgerSubmissionRowProps> = ({
 
       <LedgerCell label="Spiff Details" className="lg:w-[14%]">
         <div className="text-gray-200">{sub.snapshotSpiffName}</div>
-        <div className="mt-1 font-bold text-white">{formatDollars(sub.snapshotAmountCents)}</div>
+        <div className="mt-1 text-[10px] text-gray-400">
+          Configured: {sub.snapshotProgramAmountCents != null
+            ? formatDollars(sub.snapshotProgramAmountCents)
+            : sub.isHalfSpiffAmount ? 'Not recorded' : formatDollars(sub.snapshotAmountCents)}
+        </div>
+        <div className="font-bold text-white">Payout: {formatDollars(sub.snapshotAmountCents)}</div>
         <div className="text-[10px] font-medium text-gray-400">
           Half spiff: {sub.isHalfSpiffAmount ? 'Yes' : 'No'}
         </div>

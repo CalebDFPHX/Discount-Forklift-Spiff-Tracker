@@ -1,4 +1,5 @@
 export const MAX_SUBMISSION_PHOTOS = 5;
+export const MAX_SUBMISSION_LIFTS = 10;
 
 export function getPhotoCountError(count: number): string | null {
   if (count < 1) {

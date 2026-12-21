@@ -57,4 +57,21 @@ describe('spiff amount template rendering', () => {
     assert.ok(rendered.bodyHtml.includes('$12.51'));
     assert.match(rendered.bodyHtml, /Half Spiff Amount[\s\S]*Yes/);
   });
+
+  it('includes all lift details and a single final payout in every notification template', () => {
+    const data = {
+      ...SAMPLE_TEMPLATE_DATA,
+      spiff_amount: '$50.00',
+      half_spiff_amount: 'No',
+      lift_count: '2',
+      lift_details: 'Lift 1: Toyota (...0042); Lift 2: Hyster (...0099)',
+    };
+
+    for (const templateId of payoutTemplates) {
+      const rendered = renderEmailTemplate(DEFAULT_EMAIL_TEMPLATES[templateId], data, true);
+      assert.match(rendered.bodyHtml, /Number of Lifts[\s\S]*2/);
+      assert.match(rendered.bodyHtml, /Lift 1: Toyota \(...0042\); Lift 2: Hyster \(...0099\)/);
+      assert.equal((rendered.bodyHtml.match(/\$50\.00/g) || []).length, 1);
+    }
+  });
 });
