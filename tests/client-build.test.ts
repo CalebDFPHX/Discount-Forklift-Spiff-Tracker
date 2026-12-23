@@ -54,4 +54,11 @@ test('client keeps repository imports type-only and production HTML references e
     );
   }
 
+  const applicationCode = outputs
+    .filter((output) => output.type === 'chunk')
+    .map((output) => output.code)
+    .join('\n');
+  assert.match(applicationCode, /Multi Lift Spiff/);
+  assert.match(applicationCode, /Add Another Lift/);
+
 });

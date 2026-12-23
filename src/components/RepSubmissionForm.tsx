@@ -32,6 +32,28 @@ export function removeLiftDraft<T extends { id: string }>(lifts: T[], liftId: st
   return lifts.filter((lift) => lift.id !== liftId);
 }
 
+export function AddAnotherLiftButton({
+  isMultiLift,
+  liftCount,
+  onAdd,
+}: {
+  isMultiLift: boolean;
+  liftCount: number;
+  onAdd: () => void;
+}) {
+  if (!isMultiLift || liftCount >= MAX_SUBMISSION_LIFTS) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={onAdd}
+      className="inline-flex items-center gap-2 rounded border border-[#666] px-3 py-2 text-sm font-semibold text-white hover:bg-[#383838]"
+    >
+      <Plus className="h-4 w-4" /> Add Another Lift
+    </button>
+  );
+}
+
 export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
   onSubmissionSuccess,
   onAdminLoginClick,
@@ -426,15 +448,11 @@ export const RepSubmissionForm: React.FC<RepSubmissionFormProps> = ({
           </section>
         ))}
 
-        {selectedSpiff?.isMultiLift && lifts.length < MAX_SUBMISSION_LIFTS && (
-          <button
-            type="button"
-            onClick={() => setLifts((current) => [...current, createLiftDraft(current.length + 1)])}
-            className="inline-flex items-center gap-2 rounded border border-[#666] px-3 py-2 text-sm font-semibold text-white hover:bg-[#383838]"
-          >
-            <Plus className="h-4 w-4" /> Add Another Lift
-          </button>
-        )}
+        <AddAnotherLiftButton
+          isMultiLift={Boolean(selectedSpiff?.isMultiLift)}
+          liftCount={lifts.length}
+          onAdd={() => setLifts((current) => [...current, createLiftDraft(current.length + 1)])}
+        />
 
         {/* 4. Eligible Spiff Program Selection */}
         <div>

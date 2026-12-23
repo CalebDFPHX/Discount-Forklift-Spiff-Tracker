@@ -12,6 +12,33 @@ interface AdminSpiffManagerProps {
   onLoadPresets?: () => void;
 }
 
+export function MultiLiftSpiffCheckbox({
+  checked,
+  onCheckedChange,
+}: {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="rounded border border-[#555555] bg-[#1e1e1e] px-3 py-2">
+      <label htmlFor="multi-lift-spiff" className="flex items-center gap-2 text-xs font-semibold text-gray-100">
+        <input
+          id="multi-lift-spiff"
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onCheckedChange(e.target.checked)}
+          className="h-4 w-4 accent-[#95EA00]"
+        />
+        <span>Multi Lift Spiff</span>
+      </label>
+    </div>
+  );
+}
+
+export function getMultiLiftEditorValue(spiff?: { isMultiLift?: boolean | null } | null): boolean {
+  return spiff?.isMultiLift ?? false;
+}
+
 export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
   spiffs,
   adminUser,
@@ -40,7 +67,7 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
     setEligibilityRequirements('');
     setAmountDollars('150.00');
     setDisplayOrder(String(spiffs.length + 1));
-    setIsMultiLift(false);
+    setIsMultiLift(getMultiLiftEditorValue());
     setError(null);
     setIsModalOpen(true);
   };
@@ -52,7 +79,7 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
     setEligibilityRequirements(s.eligibilityRequirements);
     setAmountDollars((s.amountCents / 100).toFixed(2));
     setDisplayOrder(String(s.displayOrder));
-    setIsMultiLift(s.isMultiLift ?? false);
+    setIsMultiLift(getMultiLiftEditorValue(s));
     setError(null);
     setIsModalOpen(true);
   };
@@ -361,15 +388,7 @@ export const AdminSpiffManager: React.FC<AdminSpiffManagerProps> = ({
                 />
               </div>
 
-              <label className="flex items-center gap-2 text-xs font-semibold text-gray-200">
-                <input
-                  type="checkbox"
-                  checked={isMultiLift}
-                  onChange={(e) => setIsMultiLift(e.target.checked)}
-                  className="h-4 w-4 accent-[#95EA00]"
-                />
-                Multi Lift Spiff
-              </label>
+              <MultiLiftSpiffCheckbox checked={isMultiLift} onCheckedChange={setIsMultiLift} />
 
               <div className="flex justify-end space-x-2 pt-3 border-t border-[#383838]">
                 <button
